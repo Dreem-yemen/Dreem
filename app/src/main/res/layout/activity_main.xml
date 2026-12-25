@@ -9,22 +9,45 @@
         android:layout_height="match_parent" />
 
     <LinearLayout
+        android:id="@+id/loadingView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#17143C"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:visibility="visible">
+
+        <ImageView
+            android:layout_width="240dp"
+            android:layout_height="240dp"
+            android:contentDescription="Dreem Yemen"
+            android:scaleType="fitCenter"
+            android:src="@drawable/dreem_logo" />
+
+        <ProgressBar
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:indeterminate="true" />
+    </LinearLayout>
+
+    <LinearLayout
         android:id="@+id/offlineView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:background="#FFFFFF"
         android:gravity="center"
         android:orientation="vertical"
         android:padding="24dp"
-        android:background="#FFFFFF"
         android:visibility="gone">
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="لا يوجد اتصال بالإنترنت"
+            android:textColor="#111111"
             android:textSize="20sp"
-            android:textStyle="bold"
-            android:textColor="#111111" />
+            android:textStyle="bold" />
 
         <TextView
             android:layout_width="wrap_content"

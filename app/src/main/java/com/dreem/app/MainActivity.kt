@@ -19,6 +19,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var offlineView: LinearLayout
+    private lateinit var loadingView: LinearLayout
     private val targetUrl = "https://t0wm.pythonanywhere.com/"
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -28,12 +29,19 @@ class MainActivity : AppCompatActivity() {
 
         webView = findViewById(R.id.webView)
         offlineView = findViewById(R.id.offlineView)
+        loadingView = findViewById(R.id.loadingView)
         val retryBtn: Button = findViewById(R.id.retryBtn)
 
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
 
         webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (webView.visibility == View.VISIBLE) {
+                    loadingView.visibility = View.GONE
+                }
+            }
+
             override fun onReceivedError(
                 view: WebView?,
                 request: WebResourceRequest?,
@@ -68,11 +76,13 @@ class MainActivity : AppCompatActivity() {
             return
         }
         offlineView.visibility = View.GONE
+        loadingView.visibility = View.VISIBLE
         webView.visibility = View.VISIBLE
         webView.loadUrl(targetUrl)
     }
 
     private fun showOffline() {
+        loadingView.visibility = View.GONE
         webView.visibility = View.GONE
         offlineView.visibility = View.VISIBLE
     }

@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
+        android:icon="@drawable/dreem_logo"
         android:label="Dreem Yemen"
         android:usesCleartextTraffic="false"
         android:theme="@style/Theme.AppCompat.Light.NoActionBar">
