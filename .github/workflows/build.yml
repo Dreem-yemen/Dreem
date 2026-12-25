@@ -17,6 +17,11 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Verify project structure
+        run: |
+          ls -la
+          cat settings.gradle.kts
+
       - name: Accept Android SDK licenses
         run: |
           mkdir -p "$ANDROID_HOME/licenses"
