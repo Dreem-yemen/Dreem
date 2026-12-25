@@ -10,7 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.View
-import android.webkit.DownloadListener
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -59,6 +59,7 @@ class MainActivity : AppCompatActivity() {
             allowFileAccess = false
             allowContentAccess = false
         }
+        webView.addJavascriptInterface(ExternalShareBridge(), "DreemShare")
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -75,6 +76,22 @@ class MainActivity : AppCompatActivity() {
                 loadingView.visibility = View.GONE
                 offlineView.visibility = View.GONE
                 webView.visibility = View.VISIBLE
+                view?.evaluateJavascript(
+                    """
+                    if (navigator.share) {
+                        navigator.share = function(data) {
+                            var text = (data && data.text) ? data.text : '';
+                            var url = (data && data.url) ? data.url : '';
+                            if (window.DreemShare) {
+                                window.DreemShare.share(text, url);
+                                return Promise.resolve();
+                            }
+                            return Promise.reject(new Error('Sharing is unavailable'));
+                        };
+                    }
+                    """.trimIndent(),
+                    null
+                )
             }
 
             override fun onReceivedError(
@@ -96,21 +113,28 @@ class MainActivity : AppCompatActivity() {
                 resultMsg: android.os.Message?
             ): Boolean {
                 val transport = resultMsg?.obj as? WebView.WebViewTransport
-                val urlRequest = view?.hitTestResult
-                val requestUrl = urlRequest?.extra
+                val popup = WebView(this@MainActivity)
+                popup.settings.javaScriptEnabled = true
+                popup.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                        val url = request?.url?.toString() ?: return false
+                        if (handleUrl(url)) return true
+                        view?.loadUrl(url)
+                        return true
+                    }
 
-                if (!requestUrl.isNullOrBlank()) {
-                    if (handleUrl(requestUrl)) return false
+                    @Deprecated("Deprecated in API 24")
+                    override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                        if (url == null) return false
+                        if (handleUrl(url)) return true
+                        view?.loadUrl(url)
+                        return true
+                    }
                 }
-
-                transport?.webView = view
-                return resultMsg != null
+                transport?.webView = popup
+                return transport != null
             }
         }
-
-        webView.setDownloadListener(DownloadListener { url, _, _, _, _ ->
-            openExternalUrl(url)
-        })
 
         retryBtn.setOnClickListener { loadSite() }
 
@@ -126,7 +150,37 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        loadSite()
+        handleIncomingIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent) {
+        when (intent.action) {
+            Intent.ACTION_VIEW -> {
+                val sharedUrl = intent.dataString
+                if (!sharedUrl.isNullOrBlank()) {
+                    loadSite(sharedUrl)
+                } else {
+                    loadSite()
+                }
+            }
+            Intent.ACTION_SEND -> {
+                val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+                    ?: intent.getStringExtra(Intent.EXTRA_TITLE)
+                val regexUrl = Regex("https?://\\S+").find(sharedText.orEmpty())?.value
+                if (!regexUrl.isNullOrBlank()) {
+                    loadSite(regexUrl)
+                } else {
+                    loadSite()
+                }
+            }
+            else -> loadSite()
+        }
     }
 
     private fun handleUrl(url: String): Boolean {
@@ -135,9 +189,19 @@ class MainActivity : AppCompatActivity() {
         return when (uri.scheme?.lowercase()) {
             "http", "https" -> {
                 val host = uri.host?.lowercase().orEmpty()
-                if (host == "t0wm.pythonanywhere.com" ||
+                val isInternal = host == "t0wm.pythonanywhere.com" ||
                     host.endsWith(".pythonanywhere.com")
-                ) {
+                val isExternalService = host == "wa.me" ||
+                    host == "api.whatsapp.com" ||
+                    host.endsWith(".whatsapp.com") ||
+                    host == "t.me" ||
+                    host.endsWith(".telegram.org") ||
+                    host == "fb.com" ||
+                    host.endsWith(".facebook.com") ||
+                    host == "m.me" ||
+                    host.endsWith(".messenger.com")
+
+                if (isInternal && !isExternalService) {
                     false
                 } else {
                     openExternalUrl(url)
@@ -175,11 +239,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadSite() {
+    private fun loadSite(url: String = targetUrl) {
         offlineView.visibility = View.GONE
         loadingView.visibility = View.VISIBLE
         webView.visibility = View.VISIBLE
-        webView.loadUrl(targetUrl)
+        webView.loadUrl(url)
     }
 
     private fun showOffline() {
@@ -197,5 +261,26 @@ class MainActivity : AppCompatActivity() {
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private inner class ExternalShareBridge {
+        @JavascriptInterface
+        fun share(text: String?, url: String?) {
+            val message = buildString {
+                if (!text.isNullOrBlank()) append(text)
+                if (!url.isNullOrBlank()) {
+                    if (isNotEmpty()) append("\n")
+                    append(url)
+                }
+            }.ifBlank { targetUrl }
+
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, message)
+            }
+            runOnUiThread {
+                startActivity(Intent.createChooser(shareIntent, "شارك باستخدام"))
+            }
+        }
     }
 }
