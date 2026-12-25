@@ -17,8 +17,10 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: |
+          mkdir -p "$ANDROID_HOME/licenses"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
 
       - name: Setup Gradle Wrapper if missing
         run: |
@@ -35,3 +37,4 @@ jobs:
         with:
           name: dreem-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          
