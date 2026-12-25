@@ -1,5 +1,3 @@
-
-          
 name: Build APK
 
 on:
@@ -19,27 +17,21 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 8.9
-
       - name: Accept Android SDK licenses
         run: |
           mkdir -p "$ANDROID_HOME/licenses"
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
 
-      - name: Generate Wrapper if missing & Build APK
+      - name: Build Debug APK
         run: |
           if [ ! -f ./gradlew ]; then
-            gradle wrapper --gradle-version 8.9
+            gradle wrapper --gradle-version 8.9 --distribution-type bin
           fi
           chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --stacktrace --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: dreem-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
-          
