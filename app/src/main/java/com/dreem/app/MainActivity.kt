@@ -7,7 +7,6 @@ import android.os.Bundle
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -72,6 +71,7 @@ class MainActivity : AppCompatActivity() {
                 loadingView.visibility = View.GONE
                 offlineView.visibility = View.GONE
                 webView.visibility = View.VISIBLE
+
                 view?.evaluateJavascript(
                     """
                     (function() {
@@ -81,7 +81,6 @@ class MainActivity : AppCompatActivity() {
                         window.open = function(url) {
                             if (url && window.DreemExternal) {
                                 window.DreemExternal.open(url);
-                                return null;
                             }
                             return null;
                         };
@@ -93,24 +92,25 @@ class MainActivity : AppCompatActivity() {
                             if (!link || !link.href) return;
 
                             var href = link.href;
-                            var host = '';
-                            try { host = new URL(href).hostname.toLowerCase(); } catch (e) { return; }
+                            if (!window.DreemExternal) return;
 
-                            var internal = host === 't0wm.pythonanywhere.com' ||
-                                host.endsWith('.pythonanywhere.com');
-                            var externalApp = host === 'wa.me' ||
-                                host.endsWith('.whatsapp.com') ||
+                            var scheme = '';
+                            var host = '';
+                            try {
+                                var parsed = new URL(href);
+                                scheme = parsed.protocol.toLowerCase().replace(':', '');
+                                host = parsed.hostname.toLowerCase();
+                            } catch (e) {}
+
+                            var externalApp = scheme === 'whatsapp' || scheme === 'tg' ||
+                                scheme === 'intent' ||
+                                host === 'wa.me' || host.endsWith('.whatsapp.com') ||
                                 host === 't.me' || host.endsWith('.telegram.org') ||
                                 host === 'm.me' || host.endsWith('.facebook.com') ||
                                 host.endsWith('.messenger.com') ||
-                                href.startsWith('whatsapp:') || href.startsWith('tg:') ||
-                                href.startsWith('intent:');
+                                host.endsWith('.instagram.com');
 
                             if (externalApp) {
-                                event.preventDefault();
-                                event.stopPropagation();
-                                window.DreemExternal.open(href);
-                            } else if (!internal) {
                                 event.preventDefault();
                                 event.stopPropagation();
                                 window.DreemExternal.open(href);
@@ -133,14 +133,6 @@ class MainActivity : AppCompatActivity() {
                     null
                 )
             }
-
-            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
-                if (request?.isForMainFrame == true) {
-                    loadingView.visibility = View.GONE
-                    offlineView.visibility = View.GONE
-                    webView.visibility = View.VISIBLE
-                }
-            }
         }
 
         webView.webChromeClient = object : WebChromeClient() {
@@ -151,13 +143,9 @@ class MainActivity : AppCompatActivity() {
                 resultMsg: android.os.Message?
             ): Boolean {
                 val transport = resultMsg?.obj as? WebView.WebViewTransport
-                val popupUrl = view?.url
-                if (!popupUrl.isNullOrBlank()) {
-                    val handled = handleUrl(popupUrl)
-                    if (handled) return false
-                }
                 val popup = WebView(this@MainActivity)
                 popup.settings.javaScriptEnabled = true
+                popup.settings.domStorageEnabled = true
                 popup.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                         return handleUrl(request?.url?.toString().orEmpty())
@@ -194,16 +182,34 @@ class MainActivity : AppCompatActivity() {
 
         val uri = Uri.parse(url)
         val scheme = uri.scheme?.lowercase().orEmpty()
-        val host = uri.host?.lowercase().orEmpty()
 
-        val internal = scheme in listOf("http", "https") &&
-            (host == "t0wm.pythonanywhere.com" || host.endsWith(".pythonanywhere.com"))
+        if (scheme == "http" || scheme == "https") {
+            if (isExternalAppUrl(url)) {
+                openExternalUrl(url)
+                return true
+            }
+            // Normal web pages, including cart and internal routes, stay in WebView.
+            return false
+        }
 
-        if (internal) return false
-        if (scheme.isBlank() || scheme == "javascript" || scheme == "data" || scheme == "blob") return false
+        if (scheme == "javascript" || scheme == "data" || scheme == "blob") return false
 
         openExternalUrl(url)
         return true
+    }
+
+    private fun isExternalAppUrl(url: String): Boolean {
+        val uri = Uri.parse(url)
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        val host = uri.host?.lowercase().orEmpty()
+
+        if (scheme == "whatsapp" || scheme == "tg" || scheme == "intent") return true
+
+        return host == "wa.me" ||
+            host == "api.whatsapp.com" || host.endsWith(".whatsapp.com") ||
+            host == "t.me" || host == "telegram.me" || host.endsWith(".telegram.org") ||
+            host == "m.me" || host.endsWith(".facebook.com") || host.endsWith(".messenger.com") ||
+            host.endsWith(".instagram.com")
     }
 
     private fun openExternalUrl(url: String) {
@@ -212,53 +218,36 @@ class MainActivity : AppCompatActivity() {
 
         val directAppIntent: Intent? = when {
             scheme == "whatsapp" || hostMatches(uri, listOf("wa.me", "api.whatsapp.com", "whatsapp.com")) -> {
-                Intent(Intent.ACTION_VIEW, uri).apply {
-                    setPackage("com.whatsapp")
-                }
+                Intent(Intent.ACTION_VIEW, uri).apply { setPackage("com.whatsapp") }
             }
             scheme == "tg" || hostMatches(uri, listOf("t.me", "telegram.me", "telegram.org")) -> {
-                Intent(Intent.ACTION_VIEW, uri).apply {
-                    setPackage("org.telegram.messenger")
-                }
+                Intent(Intent.ACTION_VIEW, uri).apply { setPackage("org.telegram.messenger") }
             }
             hostMatches(uri, listOf("m.me", "facebook.com", "messenger.com", "fb.com")) -> {
-                Intent(Intent.ACTION_VIEW, uri).apply {
-                    setPackage("com.facebook.katana")
-                }
+                Intent(Intent.ACTION_VIEW, uri).apply { setPackage("com.facebook.katana") }
             }
             hostMatches(uri, listOf("instagram.com")) -> {
-                Intent(Intent.ACTION_VIEW, uri).apply {
-                    setPackage("com.instagram.android")
-                }
-            }
-            hostMatches(uri, listOf("youtube.com", "youtu.be")) -> {
-                Intent(Intent.ACTION_VIEW, uri).apply {
-                    setPackage("com.google.android.youtube")
-                }
+                Intent(Intent.ACTION_VIEW, uri).apply { setPackage("com.instagram.android") }
             }
             else -> null
         }
 
-        val directResolved = directAppIntent != null && directAppIntent.resolveActivity(packageManager) != null
-        if (directResolved) {
-            directAppIntent!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (directAppIntent != null && directAppIntent.resolveActivity(packageManager) != null) {
+            directAppIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(directAppIntent)
             return
         }
 
-        val fallbackIntent = when (scheme) {
-            "intent" -> Intent.parseUri(url, Intent.URI_INTENT_SCHEME or Intent.URI_ALLOW_UNSAFE)
-            "mailto", "tel", "sms", "geo", "market", "tg", "whatsapp" -> Intent(Intent.ACTION_VIEW, uri)
-            "http", "https" -> Intent(Intent.ACTION_VIEW, uri)
-            else -> Intent(Intent.ACTION_VIEW, uri)
+        val fallbackIntent = if (scheme == "intent") {
+            Intent.parseUri(url, Intent.URI_INTENT_SCHEME or Intent.URI_ALLOW_UNSAFE)
+        } else {
+            Intent(Intent.ACTION_VIEW, uri)
         }
 
         fallbackIntent.addCategory(Intent.CATEGORY_BROWSABLE)
         fallbackIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-
-        val chooser = Intent.createChooser(fallbackIntent, "افتح الرابط باستخدام")
         if (fallbackIntent.resolveActivity(packageManager) != null) {
-            startActivity(chooser)
+            startActivity(Intent.createChooser(fallbackIntent, "افتح الرابط باستخدام"))
         }
     }
 
@@ -277,7 +266,14 @@ class MainActivity : AppCompatActivity() {
     private inner class ExternalLinkBridge {
         @JavascriptInterface
         fun open(url: String?) {
-            if (!url.isNullOrBlank()) runOnUiThread { openExternalUrl(url) }
+            if (url.isNullOrBlank()) return
+            runOnUiThread {
+                if (isExternalAppUrl(url)) {
+                    openExternalUrl(url)
+                } else {
+                    webView.loadUrl(url)
+                }
+            }
         }
     }
 
