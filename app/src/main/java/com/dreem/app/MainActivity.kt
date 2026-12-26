@@ -7,8 +7,6 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -56,9 +54,11 @@ class MainActivity : AppCompatActivity() {
             databaseEnabled = true
             javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(true)
-            allowFileAccess = false
-            allowContentAccess = false
+            loadsImagesAutomatically = true
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
+
+        webView.addJavascriptInterface(ExternalLinkBridge(), "DreemExternal")
         webView.addJavascriptInterface(ExternalShareBridge(), "DreemShare")
 
         webView.webViewClient = object : WebViewClient() {
@@ -78,17 +78,43 @@ class MainActivity : AppCompatActivity() {
                 webView.visibility = View.VISIBLE
                 view?.evaluateJavascript(
                     """
-                    if (navigator.share) {
-                        navigator.share = function(data) {
-                            var text = (data && data.text) ? data.text : '';
-                            var url = (data && data.url) ? data.url : '';
-                            if (window.DreemShare) {
-                                window.DreemShare.share(text, url);
-                                return Promise.resolve();
-                            }
-                            return Promise.reject(new Error('Sharing is unavailable'));
-                        };
-                    }
+                    (function() {
+                        if (!window.__dreemExternalReady) {
+                            window.__dreemExternalReady = true;
+                            var oldOpen = window.open;
+                            window.open = function(url) {
+                                if (url && window.DreemExternal) {
+                                    window.DreemExternal.open(url);
+                                    return null;
+                                }
+                                return oldOpen ? oldOpen.apply(window, arguments) : null;
+                            };
+                            document.addEventListener('click', function(event) {
+                                var a = event.target.closest ? event.target.closest('a') : null;
+                                if (!a || !a.href) return;
+                                var href = a.href;
+                                var host = '';
+                                try { host = new URL(href).hostname.toLower || ''; } catch (e) {}
+                                var internal = host === 't0wm.pythonanywhere.com' || host.endsWith('.pythonanywhere.com');
+                                if (!internal) {
+                                    event.preventDefault();
+                                    event.stopPropagation();
+                                    if (window.DreemExternal) window.DreemExternal.open(href);
+                                }
+                            }, true);
+                        }
+                        if (navigator.share) {
+                            navigator.share = function(data) {
+                                var text = data && data.text ? data.text : '';
+                                var url = data && data.url ? data.url : '';
+                                if (window.DreemShare) {
+                                    window.DreemShare.share(text, url);
+                                    return Promise.resolve();
+                                }
+                                return Promise.reject(new Error('Sharing is unavailable'));
+                            };
+                        }
+                    })();
                     """.trimIndent(),
                     null
                 )
@@ -118,23 +144,19 @@ class MainActivity : AppCompatActivity() {
                 popup.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                         val url = request?.url?.toString() ?: return false
-                        if (handleUrl(url)) return true
-                        view?.loadUrl(url)
-                        return true
+                        return handleUrl(url)
                     }
-
                     @Deprecated("Deprecated in API 24")
                     override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
-                        if (url == null) return false
-                        if (handleUrl(url)) return true
-                        view?.loadUrl(url)
-                        return true
+                        return if (url != null) handleUrl(url) else false
                     }
                 }
                 transport?.webView = popup
                 return transport != null
             }
         }
+
+        webView.setDownloadListener { url, _, _, _, _ -> openExternalUrl(url) }
 
         retryBtn.setOnClickListener { loadSite() }
 
@@ -162,22 +184,14 @@ class MainActivity : AppCompatActivity() {
     private fun handleIncomingIntent(intent: Intent) {
         when (intent.action) {
             Intent.ACTION_VIEW -> {
-                val sharedUrl = intent.dataString
-                if (!sharedUrl.isNullOrBlank()) {
-                    loadSite(sharedUrl)
-                } else {
-                    loadSite()
-                }
+                val incomingUrl = intent.dataString
+                if (!incomingUrl.isNullOrBlank()) loadSite(incomingUrl) else loadSite()
             }
             Intent.ACTION_SEND -> {
                 val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
                     ?: intent.getStringExtra(Intent.EXTRA_TITLE)
-                val regexUrl = Regex("https?://\\S+").find(sharedText.orEmpty())?.value
-                if (!regexUrl.isNullOrBlank()) {
-                    loadSite(regexUrl)
-                } else {
-                    loadSite()
-                }
+                val url = Regex("https?://\\S+").find(sharedText.orEmpty())?.value
+                if (!url.isNullOrBlank()) loadSite(url) else loadSite()
             }
             else -> loadSite()
         }
@@ -185,48 +199,26 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleUrl(url: String): Boolean {
         val uri = Uri.parse(url)
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        val host = uri.host?.lowercase().orEmpty()
 
-        return when (uri.scheme?.lowercase()) {
-            "http", "https" -> {
-                val host = uri.host?.lowercase().orEmpty()
-                val isInternal = host == "t0wm.pythonanywhere.com" ||
-                    host.endsWith(".pythonanywhere.com")
-                val isExternalService = host == "wa.me" ||
-                    host == "api.whatsapp.com" ||
-                    host.endsWith(".whatsapp.com") ||
-                    host == "t.me" ||
-                    host.endsWith(".telegram.org") ||
-                    host == "fb.com" ||
-                    host.endsWith(".facebook.com") ||
-                    host == "m.me" ||
-                    host.endsWith(".messenger.com")
+        val isInternal = scheme in listOf("http", "https") &&
+            (host == "t0wm.pythonanywhere.com" || host.endsWith(".pythonanywhere.com"))
 
-                if (isInternal && !isExternalService) {
-                    false
-                } else {
-                    openExternalUrl(url)
-                    true
-                }
-            }
-            "mailto", "tel", "sms", "geo", "intent", "whatsapp", "tg", "fb", "market" -> {
-                openExternalUrl(url)
-                true
-            }
-            else -> {
-                if (url.startsWith("javascript:") || url.startsWith("blob:") || url.startsWith("data:")) {
-                    false
-                } else {
-                    openExternalUrl(url)
-                    true
-                }
-            }
+        if (isInternal) return false
+
+        if (scheme.isBlank() || scheme == "javascript" || scheme == "data" || scheme == "blob") {
+            return false
         }
+
+        openExternalUrl(url)
+        return true
     }
 
     private fun openExternalUrl(url: String) {
         val uri = Uri.parse(url)
         val intent = if (uri.scheme?.lowercase() == "intent") {
-            Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+            Intent.parseUri(url, Intent.URI_INTENT_SCHEME or Intent.URI_ALLOW_UNSAFE)
         } else {
             Intent(Intent.ACTION_VIEW, uri)
         }
@@ -234,8 +226,16 @@ class MainActivity : AppCompatActivity() {
         intent.addCategory(Intent.CATEGORY_BROWSABLE)
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
+        val fallback = Intent(Intent.ACTION_VIEW, Uri.parse(
+            if (uri.scheme?.lowercase() == "http" || uri.scheme?.lowercase() == "https") url
+            else "https://www.google.com/search?q=${Uri.encode(url)}"
+        ))
+
+        val chooser = Intent.createChooser(intent, "افتح الرابط باستخدام")
         if (intent.resolveActivity(packageManager) != null) {
-            startActivity(Intent.createChooser(intent, "افتح الرابط باستخدام"))
+            startActivity(chooser)
+        } else if (fallback.resolveActivity(packageManager) != null) {
+            startActivity(fallback)
         }
     }
 
@@ -247,20 +247,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showOffline() {
-        Handler(Looper.getMainLooper()).postDelayed({
-            if (!isOnline()) {
-                loadingView.visibility = View.GONE
-                webView.visibility = View.GONE
-                offlineView.visibility = View.VISIBLE
-            }
-        }, 400)
+        loadingView.visibility = View.GONE
+        webView.visibility = View.GONE
+        offlineView.visibility = View.VISIBLE
     }
 
-    private fun isOnline(): Boolean {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    private inner class ExternalLinkBridge {
+        @JavascriptInterface
+        fun open(url: String?) {
+            if (!url.isNullOrBlank()) runOnUiThread { openExternalUrl(url) }
+        }
     }
 
     private inner class ExternalShareBridge {
